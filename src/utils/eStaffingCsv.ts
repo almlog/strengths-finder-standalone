@@ -88,7 +88,9 @@ export function parseEStaffingCsv(text: string): EStaffingRecord[] {
     for (const key of Object.keys(COLUMN_NAMES) as (keyof EStaffingRecord)[]) {
       const raw = at(key);
       if ((NUMERIC_COLUMNS as string[]).includes(key)) {
-        (record as any)[key] = parseInt(raw) || 0;
+        // 半休等により年休日数が"0.5"のような小数になる場合があるため、
+        // parseIntではなくparseFloatで読む（parseInt("0.5")は0に切り捨てられてしまう）
+        (record as any)[key] = parseFloat(raw) || 0;
       } else if (key === 'department') {
         record.department = normalizeEStaffingDept(raw);
       } else {

@@ -330,9 +330,10 @@ async function openAndParseSummary(page, cardInfo) {
     const text   = document.body.innerText;
     const nameM  = text.match(/(.+?)\s*さん/);
     const codeM  = text.match(/スタッフコード[：:]\s*([^\)）\n]+)/);
-    const attM   = text.match(/出勤日数[\s\S]{1,10}?(\d+)日/);
-    const absM   = text.match(/欠勤日数[\s\S]{1,10}?(\d+)日/);
-    const leavM  = text.match(/年休日数[\s\S]{1,10}?(\d+)日/);
+    // 半休等により日数が"0.5"のような小数になる場合があるため、小数点を許容する
+    const attM   = text.match(/出勤日数[\s\S]{1,10}?(\d+(?:\.\d+)?)日/);
+    const absM   = text.match(/欠勤日数[\s\S]{1,10}?(\d+(?:\.\d+)?)日/);
+    const leavM  = text.match(/年休日数[\s\S]{1,10}?(\d+(?:\.\d+)?)日/);
     const totalM = text.match(/総就業時間[\s\S]{1,10}?([0-9時間分]+)/);
     const baseM  = text.match(/基準内時間[\s\S]{1,10}?([0-9時間分]+)/);
     const otM    = text.match(/基準外時間[\s\S]{1,10}?([0-9時間分]+)/);
@@ -340,9 +341,10 @@ async function openAndParseSummary(page, cardInfo) {
     return {
       name:          nameM  ? nameM[1].trim()   : '',
       code:          codeM  ? codeM[1].trim()   : '',
-      attendance:    attM   ? parseInt(attM[1])  : 0,
-      absent:        absM   ? parseInt(absM[1])  : 0,
-      leave:         leavM  ? parseInt(leavM[1]) : 0,
+      // parseIntでは"0.5"が0に切り捨てられるため、半休を考慮しparseFloatで読む
+      attendance:    attM   ? parseFloat(attM[1])  : 0,
+      absent:        absM   ? parseFloat(absM[1])  : 0,
+      leave:         leavM  ? parseFloat(leavM[1]) : 0,
       totalTxt:      totalM ? totalM[1]          : '0分',
       baseTxt:       baseM  ? baseM[1]           : '0分',
       otTxt:         otM    ? otM[1]             : '0分',
