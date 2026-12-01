@@ -1400,6 +1400,31 @@ export class AttendanceService {
       return false;
     }
 
+    // 早出フラグによるシフト後ろ倒しの除外
+    // 楽楽勤怠の「早退」列は固定定時(9:00基準)で計算され、早出フラグによる
+    // シフトのズレを考慮しない。30分早出（8:30出社）なら本来の終業は17:00
+    // でよいはずだが、17:10退社でも「17:30基準で20分早退」と記録される。
+    // 早出した分の範囲内の「早退」は、単にシフトが後ろにずれただけであり
+    // 実際の早退ではないため除外する。早出分を超えた分だけが真の早退。
+    if (record.earlyStartFlag && record.clockIn) {
+      const earlyLeaveMinutes = this.parseTimeToMinutes(earlyLeaveMinutesStr);
+
+      let scheduledStart = this.parseScheduledStartTime(applicationContent);
+      if (!scheduledStart) {
+        scheduledStart = this.parseScheduledStartTimeFromSheetName(record.sheetName || '');
+      }
+      const scheduledHour = scheduledStart?.hour ?? STANDARD_WORK_START_HOUR;
+      const scheduledMinute = scheduledStart?.minute ?? 0;
+      const scheduledStartTotalMinutes = scheduledHour * 60 + scheduledMinute;
+
+      const clockInTotalMinutes = record.clockIn.getHours() * 60 + record.clockIn.getMinutes();
+      const earlyStartMinutes = Math.max(0, scheduledStartTotalMinutes - clockInTotalMinutes);
+
+      if (earlyLeaveMinutes <= earlyStartMinutes) {
+        return false;
+      }
+    }
+
     // 早退があるが申請がない = 申請漏れ
     return true;
   }

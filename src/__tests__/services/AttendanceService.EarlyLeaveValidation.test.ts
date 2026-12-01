@@ -106,4 +106,70 @@ describe('hasEarlyLeaveApplicationMissing - 早退申請違反判定', () => {
     });
     expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(true);
   });
+
+  describe('早出フラグによるシフト後ろ倒しの除外（実データで発覚した誤検知の修正）', () => {
+    // 楽楽勤怠の「早退」列は常に固定定時(9:00-17:30)基準で計算され、
+    // 早出フラグによるシフトのズレを考慮しない。30分早出(8:30出社)なら
+    // 本来の終業は17:00でよいはずだが、17:10退社でも「17:30基準で20分早退」
+    // と記録される。この20分は早出した30分の範囲内なので早退ではない。
+    it('早出フラグあり・早出30分・早退列20分 → 早出の範囲内のため false', () => {
+      const record = createRecord({
+        earlyStartFlag: true,
+        clockIn: new Date('2026-11-13T08:30:00'),
+        earlyLeaveMinutes: '0:20',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(false);
+    });
+
+    it('早出フラグあり・早出30分・早退列ちょうど30分（境界値） → false', () => {
+      const record = createRecord({
+        earlyStartFlag: true,
+        clockIn: new Date('2026-11-13T08:30:00'),
+        earlyLeaveMinutes: '0:30',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(false);
+    });
+
+    it('早出フラグあり・早出30分・早退列40分（早出分を超える） → 超過分は真の早退として true', () => {
+      const record = createRecord({
+        earlyStartFlag: true,
+        clockIn: new Date('2026-11-13T08:30:00'),
+        earlyLeaveMinutes: '0:40',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(true);
+    });
+
+    it('早出フラグがfalseの場合は除外ロジックを適用しない（通常通り true）', () => {
+      const record = createRecord({
+        earlyStartFlag: false,
+        clockIn: new Date('2026-11-13T08:30:00'),
+        earlyLeaveMinutes: '0:20',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(true);
+    });
+
+    it('早出フラグありだが出社時刻が無い場合は除外しない', () => {
+      const record = createRecord({
+        earlyStartFlag: true,
+        clockIn: null,
+        earlyLeaveMinutes: '0:20',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(true);
+    });
+
+    it('早出フラグありだが実際には早出していない（9:00出社）場合は除外しない', () => {
+      const record = createRecord({
+        earlyStartFlag: true,
+        clockIn: new Date('2026-11-13T09:00:00'),
+        earlyLeaveMinutes: '0:20',
+        applicationContent: '',
+      });
+      expect(AttendanceService.hasEarlyLeaveApplicationMissing(record)).toBe(true);
+    });
+  });
 });

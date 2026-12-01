@@ -60,6 +60,14 @@ import { mergePartnerRecords } from '../../utils/mergePartnerRecords';
 import { EmployeeActivityPeriod, resolveEmployeePassedWeekdays, resolvePartnerElapsedDays, filterRecordsByActivityPeriod } from '../../utils/employeeActivityPeriod';
 import { countDistinctPositions, summarizePositionGroups } from '../../utils/positionGrouping';
 import { summarizeApplicationContents, formatOccurrencesTooltip, ApplicationContentSummary } from '../../utils/applicationContentSummary';
+import {
+  EmploymentFlagValue,
+  EMPLOYMENT_FLAG_LABELS,
+  loadEmploymentFlags,
+  saveEmploymentFlags,
+  setEmploymentFlag,
+  groupKeysByFlag,
+} from '../../utils/employmentFlags';
 import { MemberStrengths, Position } from '../../models/StrengthsTypes';
 import StrengthsService from '../../services/StrengthsService';
 
@@ -189,6 +197,19 @@ const AttendanceAnalysisPage: React.FC = () => {
       } else {
         next.set(key, period);
       }
+      return next;
+    });
+  }, []);
+
+  // 雇用形態分類フラグ（派遣/委託等、勤怠データだけでは自動判別できないため
+  // ブラウザ上で手動設定する）- localStorageに永続化してリロードしても保持
+  const [employmentFlags, setEmploymentFlagsState] = useState<Map<string, EmploymentFlagValue>>(
+    () => loadEmploymentFlags()
+  );
+  const handleEmploymentFlagChange = useCallback((key: string, value: EmploymentFlagValue | undefined) => {
+    setEmploymentFlagsState(prev => {
+      const next = setEmploymentFlag(prev, key, value);
+      saveEmploymentFlags(next);
       return next;
     });
   }, []);
@@ -1086,14 +1107,12 @@ const AttendanceAnalysisPage: React.FC = () => {
               >
                 違反一覧
               </TabButton>
-              {partnerRecords.length > 0 && (
-                <TabButton
-                  active={activeTab === 'integrated'}
-                  onClick={() => setActiveTab('integrated')}
-                >
-                  統合
-                </TabButton>
-              )}
+              <TabButton
+                active={activeTab === 'integrated'}
+                onClick={() => setActiveTab('integrated')}
+              >
+                統合
+              </TabButton>
             </nav>
           </div>
 
@@ -1145,13 +1164,15 @@ const AttendanceAnalysisPage: React.FC = () => {
             {activeTab === 'violations' && (
               <ViolationsTab result={analysisResult} partnerRecords={partnerRecords} />
             )}
-            {activeTab === 'integrated' && partnerRecords.length > 0 && (
+            {activeTab === 'integrated' && (
               <IntegratedTab
                 analysisResult={analysisResult}
                 partnerRecords={partnerRecords}
                 employeeActivityPeriods={employeeActivityPeriods}
                 partnerActivityPeriods={partnerActivityPeriods}
                 positionGroups={positionGroups}
+                employmentFlags={employmentFlags}
+                onEmploymentFlagChange={handleEmploymentFlagChange}
               />
             )}
           </div>
@@ -3288,7 +3309,17 @@ const IntegratedTab: React.FC<{
   employeeActivityPeriods?: Map<string, EmployeeActivityPeriod>;
   partnerActivityPeriods?: Map<string, EmployeeActivityPeriod>;
   positionGroups?: Map<string, string>;
-}> = ({ analysisResult, partnerRecords, employeeActivityPeriods, partnerActivityPeriods, positionGroups }) => {
+  employmentFlags?: Map<string, EmploymentFlagValue>;
+  onEmploymentFlagChange?: (key: string, value: EmploymentFlagValue | undefined) => void;
+}> = ({
+  analysisResult,
+  partnerRecords,
+  employeeActivityPeriods,
+  partnerActivityPeriods,
+  positionGroups,
+  employmentFlags = new Map(),
+  onEmploymentFlagChange,
+}) => {
   const fmt = (min: number) => {
     if (min === 0) return '-';
     return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}m`;
@@ -3297,9 +3328,11 @@ const IntegratedTab: React.FC<{
   const fmtPct = (n: number) => `${Math.round(n)}%`;
 
   // 対象年月の整合性チェック
+  // パートナーCSVを読み込んでいない場合は、そもそも比較対象が無いため
+  // 「不一致」として扱わない（正社員データのみでも統合タブを使えるようにする）
   const xlsxMonth = getXlsxTargetMonth(analysisResult);
   const csvMonth = partnerRecords[0]?.targetMonth || '';
-  const monthsMatch = xlsxMonth === csvMonth;
+  const monthsMatch = partnerRecords.length === 0 || xlsxMonth === csvMonth;
 
   // 対象年月が不一致の場合は警告を表示
   if (!monthsMatch) {
@@ -3502,6 +3535,24 @@ const IntegratedTab: React.FC<{
     return { dept, headcount: rows.length, actual, capacity, pct };
   });
 
+  // フラグ別稼働率（派遣/委託等、ブラウザ上で手動設定したフラグでグルーピング）
+  const getRowKey = (row: RowItem): string =>
+    row.type === 'employee' ? row.data.employeeId : (row.data.staffCode || row.data.name);
+  const allRows: RowItem[] = [
+    ...analysisResult.employeeSummaries.map(emp => ({ type: 'employee' as const, data: emp })),
+    ...partnerRecords.map(partner => ({ type: 'partner' as const, data: partner })),
+  ];
+  const flagGroups = groupKeysByFlag(allRows, getRowKey, employmentFlags);
+  const flagUtil = Array.from(flagGroups.entries()).map(([label, rows]) => {
+    const actual = rows.reduce((s, row) => s + (row.type === 'employee' ? row.data.totalWorkMinutes : row.data.totalMinutes), 0);
+    const capacity = sumExpectedCapacityMinutes(
+      rows.map(row => ({ passedWeekdays: elapsedDaysOf(row) })),
+      CAPACITY_STANDARD_MINUTES_PER_DAY
+    );
+    const { rate: pct } = calculateCapacityUtilization({ expectedMinutesPassed: capacity, actualMinutes: actual });
+    return { label, headcount: rows.length, actual, capacity, pct };
+  });
+
   return (
     <div className="space-y-6">
       {/* 対象年月 */}
@@ -3600,6 +3651,33 @@ const IntegratedTab: React.FC<{
             </div>
           ))}
         </div>
+
+        {/* フラグ別（派遣/委託等、下のメンバー一覧テーブルで設定） */}
+        <div className="space-y-3 mt-5 pt-4 border-t border-gray-200 dark:border-gray-700">
+          <p className="text-xs text-gray-500 dark:text-gray-400">フラグ別</p>
+          {flagUtil.map(({ label, headcount, actual, capacity, pct }) => (
+            <div key={label}>
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-xs text-gray-600 dark:text-gray-300">
+                  {label}
+                  <span className="text-gray-400 dark:text-gray-500 ml-1">（{headcount}名）</span>
+                </span>
+                <span className={`text-sm font-semibold ${pct >= 90 ? 'text-green-600 dark:text-green-400' : pct >= 70 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {fmtPct(pct)}
+                </span>
+              </div>
+              <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-1.5">
+                <div
+                  className={`h-1.5 rounded-full ${pct >= 90 ? 'bg-green-400' : pct >= 70 ? 'bg-yellow-400' : 'bg-red-400'}`}
+                  style={{ width: `${Math.min(pct, 100)}%` }}
+                />
+              </div>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+                {fmt(actual)} / {fmt(capacity)}
+              </p>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* セクション3: 部署別メンバー一覧テーブル */}
@@ -3617,6 +3695,7 @@ const IntegratedTab: React.FC<{
                 <th className="px-3 py-2 text-center">出勤日数</th>
                 <th className="px-3 py-2 text-right">総就業時間</th>
                 <th className="px-3 py-2 text-right">残業</th>
+                <th className="px-3 py-2 text-center">フラグ</th>
                 <th className="px-3 py-2 text-left">備考</th>
               </tr>
             </thead>
@@ -3625,11 +3704,27 @@ const IntegratedTab: React.FC<{
                 <React.Fragment key={dept}>
                   {/* 部署ヘッダー行 */}
                   <tr className="bg-gray-100 dark:bg-gray-700">
-                    <td colSpan={7} className="px-3 py-2 font-semibold text-gray-700 dark:text-gray-200 text-xs uppercase tracking-wider">
+                    <td colSpan={8} className="px-3 py-2 font-semibold text-gray-700 dark:text-gray-200 text-xs uppercase tracking-wider">
                       {dept}（{rows.length}名）
                     </td>
                   </tr>
                   {rows.map((row, idx) => {
+                    const flagKey = getRowKey(row);
+                    const flagSelect = (
+                      <select
+                        value={employmentFlags.get(flagKey) ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          onEmploymentFlagChange?.(flagKey, v === '' ? undefined : (Number(v) as EmploymentFlagValue));
+                        }}
+                        className="text-xs border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 px-1 py-0.5"
+                      >
+                        <option value="">未設定</option>
+                        {([1, 2, 3] as EmploymentFlagValue[]).map(v => (
+                          <option key={v} value={v}>{EMPLOYMENT_FLAG_LABELS[v]}</option>
+                        ))}
+                      </select>
+                    );
                     if (row.type === 'employee') {
                       const emp = row.data;
                       const overtimeMin = emp.totalOvertimeMinutes;
@@ -3649,6 +3744,7 @@ const IntegratedTab: React.FC<{
                           <td className={`px-3 py-2 text-right font-medium ${overtimeMin > 0 ? 'text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/10' : 'text-gray-400'}`}>
                             {overtimeMin > 0 ? AttendanceService.formatMinutesToTime(overtimeMin) : '-'}
                           </td>
+                          <td className="px-3 py-2 text-center">{flagSelect}</td>
                           <td className="px-3 py-2 text-gray-400 text-xs"></td>
                         </tr>
                       );
@@ -3670,6 +3766,7 @@ const IntegratedTab: React.FC<{
                           <td className={`px-3 py-2 text-right font-medium ${getPartnerOvertimeMinutes(partner) > 0 ? 'text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/10' : 'text-gray-400'}`}>
                             {getPartnerOvertimeMinutes(partner) > 0 ? AttendanceService.formatMinutesToTime(getPartnerOvertimeMinutes(partner)) : '-'}
                           </td>
+                          <td className="px-3 py-2 text-center">{flagSelect}</td>
                           <td className="px-3 py-2 text-gray-500 dark:text-gray-400 text-xs">{partner.note}</td>
                         </tr>
                       );
