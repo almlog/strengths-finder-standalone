@@ -169,7 +169,7 @@ export const StrengthsProvider: React.FC<StrengthsProviderProps> = ({ children }
     setError(null);
 
     try {
-      const result = StrengthsService.analyzeStrengths(selectedMemberIds);
+      const result = StrengthsService.analyzeStrengths(members, selectedMemberIds);
       setAnalysisResult(result);
     } catch (err) {
       setError('分析中にエラーが発生しました');
@@ -185,16 +185,16 @@ export const StrengthsProvider: React.FC<StrengthsProviderProps> = ({ children }
     setError(null);
 
     try {
-      const departmentMembers = StrengthsService.getMembersByDepartment(department);
+      const departmentMembers = StrengthsService.getMembersByDepartment(members, department);
       const memberIds = departmentMembers.map(m => m.id);
-      
+
       if (memberIds.length === 0) {
         setError('選択された部署にメンバーがいません');
         setLoading(false);
         return;
       }
 
-      const result = StrengthsService.analyzeStrengths(memberIds);
+      const result = StrengthsService.analyzeStrengths(members, memberIds);
       setAnalysisResult(result);
       setSelectedDepartment(department);
     } catch (err) {

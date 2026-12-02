@@ -1,6 +1,6 @@
 // src/components/strengths/DepartmentAnalysis.tsx
 import React, { useMemo } from 'react';
-import { Building, AlertCircle } from 'lucide-react';
+import { Building, AlertCircle, RefreshCw } from 'lucide-react';
 import { useStrengths } from '../../contexts/StrengthsContext';
 import StrengthsService, { GROUP_LABELS, GROUP_COLORS } from '../../services/StrengthsService';
 import { StrengthGroup } from '../../models/StrengthsTypes';
@@ -123,16 +123,27 @@ const DepartmentAnalysis: React.FC = () => {
         <h3 className="text-lg font-semibold dark:text-gray-100">
           {selectedDepartment === 'all' ? 'すべての部署コード' : `部署コード: ${selectedDepartment}`} の分析
         </h3>
-        <select
-          className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 rounded p-1 text-sm"
-          value={selectedDepartment}
-          onChange={handleDepartmentChange}
-        >
-          <option value="all">すべての部署コード</option>
-          {departments.filter(d => d !== 'all').map(dept => (
-            <option key={dept} value={dept}>{dept}</option>
-          ))}
-        </select>
+        <div className="flex items-center space-x-2">
+          <select
+            className="border dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 rounded p-1 text-sm"
+            value={selectedDepartment}
+            onChange={handleDepartmentChange}
+          >
+            <option value="all">すべての部署コード</option>
+            {departments.filter(d => d !== 'all').map(dept => (
+              <option key={dept} value={dept}>{dept}</option>
+            ))}
+          </select>
+          <button
+            onClick={() => analyzeDepartment(selectedDepartment)}
+            disabled={loading}
+            title="メンバー一覧の最新の状態でグラフを再計算します"
+            className="flex items-center space-x-1 px-2 py-1 text-sm border dark:border-gray-600 rounded text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>最新の状態に更新</span>
+          </button>
+        </div>
       </div>
 
       {/* Manager mode: Profitability Dashboard (利益率分析) */}

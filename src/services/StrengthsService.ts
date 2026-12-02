@@ -135,18 +135,25 @@ class StrengthsService {
 
   /**
    * 部署コードでフィルタリングしたメンバーリストを取得
+   *
+   * membersは呼び出し側（Context）が保持する最新のstateを渡す。
+   * 内部でlocalStorageを読み直すと、保存先キーの不一致等により
+   * 呼び出し側の最新データと食い違うおそれがあるため、
+   * 常に引数で渡されたデータのみを使う純粋関数にしている。
    */
-  public getMembersByDepartment(department: string): MemberStrengths[] {
-    const members = this.getMembers();
+  public getMembersByDepartment(members: MemberStrengths[], department: string): MemberStrengths[] {
     if (department === 'all') return members;
     return members.filter(m => m.department === department);
   }
 
   /**
    * 複数メンバーの強み分析を実行
+   *
+   * membersは呼び出し側（Context）が保持する最新のstateを渡す。
+   * getMembersByDepartmentと同様の理由で、内部でlocalStorageを
+   * 読み直さない純粋関数にしている。
    */
-  public analyzeStrengths(memberIds: string[]): StrengthsAnalysisResult {
-    const members = this.getMembers();
+  public analyzeStrengths(members: MemberStrengths[], memberIds: string[]): StrengthsAnalysisResult {
     const targetMembers = members.filter(m => memberIds.includes(m.id));
 
     // グループ分布の初期化
